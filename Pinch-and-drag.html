@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Accurate Pinch & Drag Objects</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+    }
+    video {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      opacity: 0.35;
+      transform: scaleX(-1);
+      z-index: 0;
+    }
+    #canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .object {
+      position: absolute;
+      font-size: 64px;
+      user-select: none;
+      transition: transform 0.02s linear;
+      z-index: 2;
+    }
+    #cursor {
+      position: absolute;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: limegreen;
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      z-index: 3;
+    }
+  </style>
+</head>
+<body>
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="cursor"></div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const video = document.getElementById('video');
+    const cursor = document.getElementById('cursor');
+    let dragging = null;
+    let objects = [];
+    let smoothPoints = [];
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    const emojis = ['🍎','🚗','⚽','🧸','🎲','💎','🐱','🎈','🌟','📦'];
+    for (let i = 0; i < 6; i++) {
+      const el = document.createElement('div');
+      el.className = 'object';
+      el.textContent = emojis[Math.floor(Math.random()*emojis.length)];
+      el.style.left = Math.random() * (window.innerWidth - 60) + 'px';
+      el.style.top = Math.random() * (window.innerHeight - 60) + 'px';
+      document.body.appendChild(el);
+      objects.push(el);
+    }
+
+    const hands = new Hands({
+      locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.75,
+      minTrackingConfidence: 0.75
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 640,
+      height: 480
+    });
+    camera.start();
+
+    function distance(a, b) {
+      return Math.sqrt((a.x - b.x)**2 + (a.y - b.y)**2);
+    }
+ 
+    function smooth(x, y) {
+      smoothPoints.push({ x, y });
+      if (smoothPoints.length > 4) smoothPoints.shift();
+      const avgX = smoothPoints.reduce((a,p)=>a+p.x,0)/smoothPoints.length;
+      const avgY = smoothPoints.reduce((a,p)=>a+p.y,0)/smoothPoints.length;
+      return { x: avgX, y: avgY };
+    }
+
+    function onResults(results) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) return;
+
+      const landmarks = results.multiHandLandmarks[0];
+      const indexTip = landmarks[8];
+      const thumbTip = landmarks[4];
+      const pinchDist = distance(indexTip, thumbTip);
+
+      let x = (1 - indexTip.x) * canvas.width;
+      let y = indexTip.y * canvas.height;
+
+      const smoothed = smooth(x, y);
+      x = smoothed.x;
+      y = smoothed.y;
+
+      cursor.style.left = x + 'px';
+      cursor.style.top = y + 'px';
+
+      if (pinchDist < 0.045) {
+        if (!dragging) {
+          for (let obj of objects) {
+            const rect = obj.getBoundingClientRect();
+            if (x > rect.left && x < rect.right && y > rect.top && y < rect.bottom) {
+              dragging = obj;
+              break;
+            }
+          }
+        } else {
+          dragging.style.left = (x - 32) + 'px';
+          dragging.style.top = (y - 32) + 'px';
+        }
+      } else {
+        dragging = null;
+      }
+    }
+  </script>
+</body>
+</html>
